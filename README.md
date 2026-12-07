@@ -186,7 +186,7 @@ contracts, and recursive rollout without future temperature feedback.
 ```bibtex
 @misc{shi2026atmophasenet,
   title  = {Multi-Period Graph-Temporal Modeling for Global-Mean Near-Surface Temperature Prediction},
-  author = {Shi, Zihao and Wang, Zhiguo and Chen, Ziwei},
+  author = {Shi, Zihao and Wang, Zhiguo, Song Tao and Chen, Ziwei},
   year   = {2026},
   note   = {Manuscript},
   url    = {https://github.com/zh-Shi/AtmoPhaseNet}
