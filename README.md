@@ -1,4 +1,4 @@
-# AtmoPhaseNet: Multi-Period Graph-Temporal Modeling for Global-Mean Near-Surface Temperature Prediction
+# Multi-Period Graph-Temporal Modeling for Global-Mean Near-Surface Temperature Prediction
 
 AtmoPhaseNet (Atmospheric Phase-Conditioned Forecasting Network; internal module name `mttgnet` retained for checkpoint compatibility) is a two-path neural architecture for synoptic-to-subseasonal prediction of global-mean near-surface air temperature. Its structured pathway combines recent-window graph-temporal encoding, calendar-aligned daily and annual historical retrieval, and current-state referencing (`y_t + delta`), while a parallel direct pathway maps the flattened recent multivariate window and pooled target-calendar features to absolute temperature across all forecast leads. A calendar- and lead-dependent sigmoid gate blends the two predictions in a single forward pass. Atmospheric CO2 enters as a standard multivariate input covariate without a dedicated CO2-conditioning branch.
 
@@ -152,7 +152,7 @@ contracts, and recursive rollout without future temperature feedback.
 
 ```bibtex
 @misc{shi2026atmophasenet,
-  title  = {AtmoPhaseNet: Multi-Period Graph-Temporal Modeling for Global-Mean Near-Surface Temperature Prediction},
+  title  = {Multi-Period Graph-Temporal Modeling for Global-Mean Near-Surface Temperature Prediction},
   author = {Shi, Zihao and Wang, Zhiguo and Chen, Ziwei},
   year   = {2026},
   note   = {Manuscript},
