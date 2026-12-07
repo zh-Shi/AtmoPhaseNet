@@ -30,6 +30,7 @@ from .losses import MultiHorizonForecastLoss, ShashLoss, DBLoss
 from .metrics import compute_all_metrics, compute_correlation, horizon_metrics
 from .scaler import StandardScaler
 from .seed import seed_everything
+from .weather_acc import fit_weather_climatology, weather_acc
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -336,6 +337,7 @@ class Trainer:
         self.horizon: int = 0
         self.target_index: int = 0
         self.scaler: StandardScaler | None = None
+        self.weather_climatology = None
         self.loaders: dict[str, DataLoader] = {}
 
         if not _skip_data_init:
@@ -371,6 +373,9 @@ class Trainer:
 
         # Scaler
         train_end = pd.Timestamp(cfg["split"]["train_end"])
+        if cfg.get("verification", {}).get("weather_acc", False):
+            self.weather_climatology = fit_weather_climatology(
+                values[:, self.target_index], timestamps, train_end)
         scaler_values = values
         if cfg['data'].get('scaler_fit_values_path'):
             scaler_values = np.load(_resolve(cfg['data']['scaler_fit_values_path'])).astype(np.float32)
@@ -673,12 +678,28 @@ class Trainer:
         if pred.shape != target.shape or pred.ndim != 2 or not np.isfinite(pred).all() or not np.isfinite(target).all():
             raise ValueError('Invalid prediction/target arrays; refusing to save')
 
+        target_times = None
+        loader = self.loaders.get('test')
+        if loader is not None:
+            ds = loader.dataset
+            datasets = list(ds.datasets) if hasattr(ds,'datasets') else [ds]
+            if all(hasattr(d,'origin_indices') and hasattr(d,'timestamps') for d in datasets):
+                origin_times = np.concatenate([np.asarray(d.timestamps)[d.origin_indices] for d in datasets])
+                target_times = np.concatenate([np.asarray(d.timestamps)[d.origin_indices[:,None]+np.arange(1,d.horizon+1)[None,:]] for d in datasets])
+                if target_times.shape != target.shape:
+                    raise ValueError('Evaluation/timestamp alignment mismatch')
+        overall_acc = None
+        if self.weather_climatology is not None:
+            overall_acc, acc_by_lead = weather_acc(pred, target, target_times, self.weather_climatology)
+
         np.save(result_dir / "test_predict.npy", pred)
         np.save(result_dir / "test_target.npy", target)
 
         hm = horizon_metrics(pred, target)
         corr = compute_correlation(pred, target)
         all_m = compute_all_metrics(pred, target)
+        if overall_acc is not None:
+            all_m.update(raw_correlation=corr, anomaly_correlation=acc_by_lead, acc=acc_by_lead)
         np.save(result_dir / "test_rmse_per_horizon.npy", hm["rmse"])
         np.save(result_dir / "test_mae_per_horizon.npy", hm["mae"])
 
@@ -704,21 +725,15 @@ class Trainer:
         (result_dir/'config.json').write_text(json.dumps(self.config,indent=2,default=str),encoding='utf-8')
         if self.scaler is not None:
             np.savez(result_dir/'scaler.npz',mean=self.scaler.mean,std=self.scaler.std)
-        loader = self.loaders.get('test')
-        if loader is not None:
-            ds = loader.dataset
-            datasets = list(ds.datasets) if hasattr(ds,'datasets') else [ds]
-            if all(hasattr(d,'origin_indices') and hasattr(d,'timestamps') for d in datasets):
-                origin_times = np.concatenate([np.asarray(d.timestamps)[d.origin_indices] for d in datasets])
-                target_times = np.concatenate([np.asarray(d.timestamps)[d.origin_indices[:,None]+np.arange(1,d.horizon+1)[None,:]] for d in datasets])
-                if target_times.shape != target.shape:
-                    raise ValueError('Evaluation/timestamp alignment mismatch')
-                np.save(result_dir/'test_origin_timestamps.npy',origin_times.astype('datetime64[ns]'))
-                np.save(result_dir/'test_target_timestamps.npy',target_times.astype('datetime64[ns]'))
+        if target_times is not None:
+            np.save(result_dir/'test_origin_timestamps.npy',origin_times.astype('datetime64[ns]'))
+            np.save(result_dir/'test_target_timestamps.npy',target_times.astype('datetime64[ns]'))
         metadata = {'version': 'one-pass-v2', 'shape': list(pred.shape),
                     'overall_rmse': overall_rmse,
                     'predict_sha256': hashlib.sha256((result_dir/'test_predict.npy').read_bytes()).hexdigest(),
                     'target_sha256': hashlib.sha256((result_dir/'test_target.npy').read_bytes()).hexdigest()}
+        if overall_acc is not None:
+            metadata['overall_anomaly_correlation'] = overall_acc if np.isfinite(overall_acc) else None
         (result_dir/'metrics_manifest.json').write_text(json.dumps(metadata,indent=2),encoding='utf-8')
         # Pooled R² (consistent with pooled RMSE) — previously the mean of
         # per-horizon R², which disagreed with run_experiments' pooled R².

@@ -31,47 +31,33 @@ for _cand in ("data/nino34.anom.csv", "data/nina34.anom.csv",
         CSV_PATH = _p
         break
 OUT_DIR = PROJECT_ROOT / "data/processed"
-OUT_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def align_monthly(csv_path, timestamps):
+    df = pd.read_csv(csv_path, skiprows=1, header=None, usecols=[0, 1])
+    months = pd.DatetimeIndex(pd.to_datetime(df.iloc[:, 0])).to_period("M")
+    monthly = pd.Series(df.iloc[:, 1].to_numpy(dtype=np.float32), index=months)
+    slots = timestamps.to_period("M")
+    required = slots.unique()
+    monthly = monthly[monthly.index.isin(required)]
+    if monthly.index.has_duplicates:
+        raise ValueError("Duplicate Niño 3.4 month in the requested period")
+    monthly = monthly.reindex(required)
+    invalid = ~np.isfinite(monthly) | (monthly <= -99)
+    if invalid.any():
+        raise ValueError(f"Missing or invalid Niño 3.4 data for {monthly.index[invalid][0]}")
+    return monthly.reindex(slots).to_numpy(dtype=np.float32)
 
 
 def main():
     if CSV_PATH is None:
-        print("ERROR: Niño3.4 CSV not found.")
-        print("Put your Niño3.4 CSV file at data/nino34.anom.csv")
-        return
-
-    df = pd.read_csv(CSV_PATH, skiprows=1)  # skip header line with units
-
-    # Parse date column (format: YYYY/M/D)
-    dates = pd.to_datetime(df.iloc[:, 0])
-    nino34_raw = df.iloc[:, 1].values.astype(np.float32)
-
-    # Filter missing values (-99.99 and -9999)
-    valid = nino34_raw > -99
-    dates = dates[valid]
-    nino34_raw = nino34_raw[valid]
-
-    # Filter 1980-2024
-    mask = (dates.dt.year >= 1980) & (dates.dt.year <= 2024)
-    monthly_dates = pd.DatetimeIndex(dates[mask])
-    monthly = nino34_raw[mask]
-    print(f"ERA5 period: {len(monthly)} months "
-          f"({monthly.min():.2f} to {monthly.max():.2f})")
-
-    # Build the leap-free 6-hourly grid (same as the datasets' timestamps)
+        raise SystemExit("Missing Niño 3.4 CSV. Supply data/nino34.anom.csv or data/nina34.anom.csv")
     ts = leap_free_timestamps()
-    # Map each 6h step to the index of its containing calendar month
-    base_year, base_month = monthly_dates[0].year, monthly_dates[0].month
-    month_pos = np.array(
-        [(t.year - base_year) * 12 + (t.month - base_month) for t in ts],
-        dtype=np.int64,
-    )
-    # Guard against any month out of range (data gaps at the boundaries)
-    month_pos = np.clip(month_pos, 0, len(monthly) - 1)
-    sixh = monthly[month_pos].astype(np.float32)
+    sixh = align_monthly(CSV_PATH, ts)
 
     print(f"6-hourly: {len(sixh)} steps "
           f"({ts[0]} → {ts[-1]})")
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
     np.save(OUT_DIR / "nino34_6hourly.npy", sixh)
     print(f"Saved to {OUT_DIR}/nino34_6hourly.npy")
 

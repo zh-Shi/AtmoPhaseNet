@@ -182,11 +182,12 @@ def _band_mask(lats: np.ndarray, name: str) -> np.ndarray:
 
 def _load_nino34(n: int) -> np.ndarray:
     p = OUT_DIR / "nino34_6hourly.npy"
-    if p.exists():
-        arr = np.load(p)
-        return arr[:n] if len(arr) >= n else np.pad(arr, (0, n - len(arr)), "edge")
-    print("  WARNING: Niño3.4 missing, using zeros")
-    return np.zeros(n, dtype=np.float32)
+    if not p.exists():
+        raise FileNotFoundError(f"Missing {p}. Run scripts/build_nino34.py first.")
+    arr = np.load(p, allow_pickle=False)
+    if arr.shape != (n,) or not np.isfinite(arr).all() or (arr <= -99).any():
+        raise ValueError(f"Expected {n} valid Niño 3.4 values in {p}. Run scripts/build_nino34.py.")
+    return arr
 
 
 def _load_co2(n: int) -> np.ndarray:
@@ -213,6 +214,7 @@ def load_grid_features() -> tuple:
             f"/data_public/ERA5 not found. C/D and all band/derived features "
             f"require the raw netCDF (server only)."
         )
+    nino34 = _load_nino34(LEAP_FREE)
     import xarray as xr
 
     print("\n  [grid] loading /data_public/ERA5/ (one pass, both weightings) ...")
@@ -305,7 +307,7 @@ def load_grid_features() -> tuple:
     for k in acc:
         data[k] = delete_6hour(np.concatenate(acc[k]))
     data["co2"] = _load_co2(LEAP_FREE)
-    data["nino34"] = _load_nino34(LEAP_FREE)
+    data["nino34"] = nino34
     require_length(min(len(v) for v in data.values()), "feature bank")
     n = LEAP_FREE
     for k in data:

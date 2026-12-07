@@ -76,7 +76,10 @@ python scripts/prepare_datasets.py --help
 ```
 
 `build_nino34.py` accepts `data/nino34.anom.csv` or the historical filename
-`data/nina34.anom.csv`. `prepare_datasets.py` reads your raw ERA5 files; inspect its
+`data/nina34.anom.csv`. Supply one valid ERSSTv6 anomaly for each of the 540
+calendar months from January 1980 through December 2024. The builder reports missing,
+duplicate, and invalid monthly records before writing the 65,700 six-hourly values.
+`prepare_datasets.py` requires that full array. It reads your raw ERA5 files; inspect its
 input paths before running. It consumes the prepared CO2 and Nino 3.4 arrays.
 
 The exact CO2 CSV download vintage used for the manuscript was not retained.
@@ -134,10 +137,40 @@ Query refinement is enabled at both `H=28` and `H=120`. The historical-anchor GA
 recent-window GNN are distinct encoders; the anchor GAT can be replaced with the
 parameter-matched MLP control via `var_encoder_type: mlp_matched`.
 
-Overall RMSE is `sqrt(mean((prediction - target)**2))` for each trained seed;
-reported multi-seed RMSE is the arithmetic mean of per-seed scores (not the RMSE of an
-ensemble-averaged forecast). With balanced forecast origins, `sqrt(mean_h(rmse_h**2))`
-matches overall RMSE up to numerical rounding.
+### Weather verification
+
+The H=28 and H=120 examples enable `verification.weather_acc`. For each forecast
+and observation, subtract the 1980–2018 mean temperature for its **verification**
+month, calendar day, and UTC hour. The centered anomaly correlation coefficient
+(ACC) is the Pearson correlation of those two anomaly series. For overall ACC,
+pool all origin–lead pairs within each seed. For endpoint ACC, use only the final
+lead. Average the resulting coefficients across seeds. A constant anomaly series
+has undefined correlation.
+
+| Output in each weather run's `results/` directory | Quantity |
+| --- | --- |
+| `test_raw_correlation_per_horizon.npy` | Pearson correlation of raw temperatures at each lead |
+| `test_anomaly_correlation_per_horizon.npy` | Centered ACC at each lead |
+| `metrics_manifest.json` → `overall_anomaly_correlation` | Centered ACC pooled over origins and leads |
+
+For these weather configurations, new runs also write the centered ACC to
+`test_acc_per_horizon.npy`. Earlier releases used that filename for raw-temperature
+correlation. To score saved forecasts from either release, run this from the
+repository root with one results directory per seed at the same horizon:
+
+```bash
+python -m scripts.score_weather_acc --config configs/example_h28.yaml \
+  outputs/example_h28_s42/results outputs/example_h28_s123/results outputs/example_h28_s789/results
+```
+
+For 30 days, use `example_h120.yaml` and the corresponding H=120 results. The
+command reads the configured target series and the saved forecasts, targets, and
+verification timestamps. It prints one row per run and their arithmetic mean.
+The manuscript's three-seed overall ACC is 0.912 at H=28 and 0.850 at H=120.
+The 30-day endpoint ACC is 0.822.
+
+Overall RMSE is `sqrt(mean((prediction - target)**2))` for each seed. The
+reported multi-seed RMSE is the arithmetic mean of the per-seed scores.
 
 ```bash
 python -m pytest tests/ -q
